@@ -1,0 +1,116 @@
+; Pure Kotoba S-form Companion Ontology for cloud-itonami/app-itonami-cloud-itonami-isic-1313
+; Conforms to kotoba/oac/v1 S-form (zero EDN reader tags, Data != Authority).
+; Primary executable OSDK SSOT: osdk/ontology.mts + osdk/runtime.mts
+
+(ontology cloud.itonami.textilefinishingoperations.ontology
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active-companion)
+  (:as-of "2026-12-15")
+  (:authority "cloud-itonami/app-itonami-cloud-itonami-isic-1313")
+  (:iri-base "https://itonami.cloud/ns/textile-finishing-operations#")
+
+  (class :textile-finishing-operations/ProductionBatch
+    (:extends [:kotoba/Resource])
+    (:implements [:textile-finishing-operations/DomainGovernedArtifact])
+    (:primary-key :textile-finishing-operations/entityId)
+    (:required [:textile-finishing-operations/entityId :textile-finishing-operations/batchCode :textile-finishing-operations/processType :textile-finishing-operations/greigeWeightKg :textile-finishing-operations/colorfastnessRating :textile-finishing-operations/shrinkagePercent :textile-finishing-operations/startedAt])
+    (:invariant "ProductionBatch.governorApproved == true implies ∃ AuditLedgerEntry where actionName == 'log-production-batch' and decision == 'approved' fo")
+    (:meaning "Enforces that a ProductionBatch cannot be marked governorApproved without a corresponding AuditLedgerEntry with decision 'approved'."))
+
+  (class :textile-finishing-operations/FinishingEquipment
+    (:extends [:kotoba/Resource])
+    (:implements [:textile-finishing-operations/DomainGovernedArtifact])
+    (:primary-key :textile-finishing-operations/entityId)
+    (:required [:textile-finishing-operations/entityId :textile-finishing-operations/equipmentTag :textile-finishing-operations/equipmentType :textile-finishing-operations/lastMaintenanceAt :textile-finishing-operations/operationalStatus :textile-finishing-operations/maintenanceIntervalDays])
+    (:invariant "For any FinishingEquipment, (now - lastMaintenanceAt) < maintenanceIntervalDays * 86400 OR ∃ MaintenanceSchedule with isCompleted == true af")
+    (:meaning "Ensures that FinishingEquipment maintenance does not exceed the recommended interval without a new MaintenanceSchedule."))
+
+  (class :textile-finishing-operations/SafetyConcern
+    (:extends [:kotoba/Resource])
+    (:implements [:textile-finishing-operations/DomainGovernedArtifact])
+    (:primary-key :textile-finishing-operations/entityId)
+    (:required [:textile-finishing-operations/entityId :textile-finishing-operations/concernType :textile-finishing-operations/severityLevel :textile-finishing-operations/description :textile-finishing-operations/flaggedAt :textile-finishing-operations/resolvedAt :textile-finishing-operations/isResolved])
+    (:invariant "For any ShipmentOrder containing a ProductionBatch, no SafetyConcern with severityLevel >= 4 and isResolved == false may be linked to that b")
+    (:meaning "Prevents a ProductionBatch from being included in a ShipmentOrder while an unresolved SafetyConcern of severity >= 4 is linked to it."))
+
+  (class :textile-finishing-operations/ShipmentOrder
+    (:extends [:kotoba/Resource])
+    (:implements [:textile-finishing-operations/DomainGovernedArtifact])
+    (:primary-key :textile-finishing-operations/entityId)
+    (:required [:textile-finishing-operations/entityId :textile-finishing-operations/orderReference :textile-finishing-operations/destinationAddress :textile-finishing-operations/totalWeightKg :textile-finishing-operations/shippedAt :textile-finishing-operations/deliveryConfirmed])
+    (:invariant "For any two AuditLedgerEntry records, ledgerSequence values are unique and strictly increasing with recordedAt.")
+    (:meaning "Guarantees that AuditLedgerEntry records are append-only and strictly monotonically ordered by ledgerSequence."))
+
+  (class :textile-finishing-operations/AuditLedgerEntry
+    (:extends [:kotoba/Resource])
+    (:implements [:textile-finishing-operations/DomainGovernedArtifact])
+    (:primary-key :textile-finishing-operations/entityId)
+    (:required [:textile-finishing-operations/entityId :textile-finishing-operations/actionName :textile-finishing-operations/decision :textile-finishing-operations/rationale :textile-finishing-operations/recordedAt :textile-finishing-operations/ledgerSequence])
+    (:invariant "For every ProductionBatch linked to a ShipmentOrder, completedAt is not null.")
+    (:meaning "Ensures that all ProductionBatches included in a ShipmentOrder have completedAt set."))
+
+  (class :textile-finishing-operations/MaintenanceSchedule
+    (:extends [:kotoba/Resource])
+    (:implements [:textile-finishing-operations/DomainGovernedArtifact])
+    (:primary-key :textile-finishing-operations/entityId)
+    (:required [:textile-finishing-operations/entityId :textile-finishing-operations/scheduledDate :textile-finishing-operations/maintenanceType :textile-finishing-operations/estimatedDurationHours :textile-finishing-operations/completedAt :textile-finishing-operations/isCompleted])
+    (:invariant "Data != Authority; requires VALIDATE_ONLY before execution.")
+    (:meaning "A scheduled maintenance event for a piece of finishing equipment."))
+
+  (relation :textile-finishing-operations/batchProcessedOnEquipment
+    (:from :textile-finishing-operations/ProductionBatch)
+    (:to :textile-finishing-operations/FinishingEquipment)
+    (:foreign-key :textile-finishing-operations/entityId))
+
+  (relation :textile-finishing-operations/equipmentHasMaintenanceSchedule
+    (:from :textile-finishing-operations/FinishingEquipment)
+    (:to :textile-finishing-operations/MaintenanceSchedule)
+    (:foreign-key :textile-finishing-operations/entityId))
+
+  (relation :textile-finishing-operations/batchGeneratedSafetyConcern
+    (:from :textile-finishing-operations/ProductionBatch)
+    (:to :textile-finishing-operations/SafetyConcern)
+    (:foreign-key :textile-finishing-operations/entityId))
+
+  (relation :textile-finishing-operations/batchIncludedInShipment
+    (:from :textile-finishing-operations/ProductionBatch)
+    (:to :textile-finishing-operations/ShipmentOrder)
+    (:foreign-key :textile-finishing-operations/entityId))
+
+  (relation :textile-finishing-operations/operationRecordedInLedger
+    (:from :textile-finishing-operations/ProductionBatch)
+    (:to :textile-finishing-operations/AuditLedgerEntry)
+    (:foreign-key :textile-finishing-operations/entityId))
+
+  (action :textile-finishing-operations/log-production-batch
+    (:target :textile-finishing-operations/ProductionBatch)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Record a new dyeing, printing, bleaching, or mercerizing batch with colorfastness and shrinkage test data."))
+
+  (action :textile-finishing-operations/schedule-equipment-maintenance
+    (:target :textile-finishing-operations/MaintenanceSchedule)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Create a maintenance schedule entry for a finishing equipment unit."))
+
+  (action :textile-finishing-operations/flag-safety-concern
+    (:target :textile-finishing-operations/SafetyConcern)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Raise a chemical-handling or effluent-discharge concern for operator or Governor review."))
+
+  (action :textile-finishing-operations/coordinate-shipment
+    (:target :textile-finishing-operations/ShipmentOrder)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Create or update an outbound finished-fabric shipment order for customer delivery."))
+
+  (action :textile-finishing-operations/approve-governor-decision
+    (:target :textile-finishing-operations/AuditLedgerEntry)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Append a Governor approval or rejection decision to the append-only audit ledger."))
+
+)
